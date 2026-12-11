@@ -61,6 +61,13 @@ session. Regenerate it when the public catalog changes, so a fresh install start
   reasoning model stops exposing its thinking controls, that is the place to look; open an issue with the model id.
 - The base URL can be overridden with `NEURALWATT_BASE_URL` (a gateway that speaks the same API).
 
+Running both at once is not supported (they register the same provider id), and there is a trap if you switch **from** the full
+package: Pi's models store then still holds the catalog it wrote, and that catalog is model *configs* — no `api`, no `provider`,
+no `baseUrl`, classifier entries among the chat ones — because it stamps them at `getModels()` time. Pi publishes whatever
+`fetchModels` returns, and a model without `provider` crashes its model selector (`a.provider.localeCompare`). This extension
+stamps every model it publishes, so switching over repairs such an entry on the first session; 1.0.0 did not, and that was the
+crash fixed in 0.1.1.
+
 ## Development
 
 ```sh

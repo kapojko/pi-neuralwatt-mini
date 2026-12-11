@@ -1,6 +1,6 @@
 {
   "name": "pi-neuralwatt-mini",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Pi extension: the Neuralwatt model provider, and nothing else",
   "keywords": [
     "pi-package"
