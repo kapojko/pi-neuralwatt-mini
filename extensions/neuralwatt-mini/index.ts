@@ -22,7 +22,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { BASELINE_MODELS, type ApiCatalogModel } from "./catalog.generated.js";
+import { BASELINE_MODELS, type ApiCatalogModel } from "./catalog.generated.ts";
 
 const PROVIDER_ID = "neuralwatt";
 const PROVIDER_NAME = "Neuralwatt";
@@ -108,6 +108,68 @@ function toModelDefinition(model: ApiModel): ModelDefinition {
   return definition;
 }
 
+/**
+ * Stamps a model into a complete `Model<"openai-completions">`.
+ *
+ * Models reach us in three shapes: our own baseline (complete), our own
+ * published catalog (complete), and — when another Neuralwatt provider such as
+ * `@aliou/pi-neuralwatt` is (or was) installed — that package's catalog, which
+ * is a model *config*: no `api`, no `provider`, no `baseUrl`, and classifier
+ * entries among the chat ones. Pi publishes whatever `fetchModels` returns and
+ * a model without `provider` crashes its model selector
+ * (`a.provider.localeCompare` of undefined), so every model is stamped here,
+ * and one that cannot be (no id, no context window, not a chat model) is
+ * dropped rather than published.
+ */
+function stamp(model: unknown): ModelDefinition | undefined {
+  if (!model || typeof model !== "object") return undefined;
+  const candidate = model as Record<string, unknown>;
+  const id = typeof candidate.id === "string" ? candidate.id : undefined;
+  if (!id) return undefined;
+  if (typeof candidate.type === "string" && candidate.type !== "chat") return undefined;
+  const contextWindow =
+    typeof candidate.contextWindow === "number" && candidate.contextWindow > 0 ? candidate.contextWindow : 0;
+  if (contextWindow === 0) return undefined;
+
+  const cost = (candidate.cost ?? {}) as Partial<ModelDefinition["cost"]>;
+  const input =
+    Array.isArray(candidate.input) && candidate.input.length > 0
+      ? (candidate.input as ModelDefinition["input"])
+      : (["text"] as ModelDefinition["input"]);
+  return {
+    ...(candidate as object),
+    id,
+    name: typeof candidate.name === "string" && candidate.name ? candidate.name : id,
+    api: "openai-completions",
+    provider: PROVIDER_ID,
+    baseUrl: baseUrl(),
+    input,
+    cost: {
+      input: cost.input ?? 0,
+      output: cost.output ?? 0,
+      cacheRead: cost.cacheRead ?? 0,
+      cacheWrite: cost.cacheWrite ?? 0,
+    },
+    contextWindow,
+    maxTokens:
+      typeof candidate.maxTokens === "number" && candidate.maxTokens > 0 ? candidate.maxTokens : contextWindow,
+  } as ModelDefinition;
+}
+
+export function stampModel(model: unknown): ModelDefinition | undefined {
+  return stamp(model);
+}
+
+/** Stamped models, one per id. */
+function stamped(models: readonly unknown[]): ModelDefinition[] {
+  const byId = new Map<string, ModelDefinition>();
+  for (const model of models) {
+    const definition = stamp(model);
+    if (definition) byId.set(definition.id, definition);
+  }
+  return [...byId.values()];
+}
+
 // ---------------------------------------------------------------------------
 // Auth, base URL
 // ---------------------------------------------------------------------------
@@ -154,7 +216,7 @@ function createNeuralwattProvider() {
     name: PROVIDER_NAME,
     baseUrl: baseUrl(),
     headers: REQUEST_HEADERS,
-    models: BASELINE_MODELS.filter(isUsable).map(toModelDefinition),
+    models: stamped(BASELINE_MODELS.filter(isUsable).map(toModelDefinition)),
     api: openAICompletionsApi(),
     auth: {
       apiKey: {
@@ -196,9 +258,8 @@ function createNeuralwattProvider() {
      */
     fetchModels: async (context) => {
       context.signal.throwIfAborted();
-      const stored = Array.isArray(context.stored?.models)
-        ? (context.stored.models as ModelDefinition[])
-        : [];
+      // (Whatever the store holds is re-stamped: another Neuralwatt package may have written it.)
+      const stored = stamped(Array.isArray(context.stored?.models) ? context.stored.models : []);
       const publishedAt = context.stored?.checkedAt ?? 0;
       if (stored.length > 0 && !context.force && Date.now() - publishedAt < CATALOG_TTL_MS) {
         return stored;
@@ -206,7 +267,7 @@ function createNeuralwattProvider() {
       if (!context.allowNetwork) return stored;
       try {
         const key = context.credential?.type === "api_key" ? context.credential.key : undefined;
-        const models = await fetchCatalog(key, context.signal);
+        const models = stamped(await fetchCatalog(key, context.signal));
         return models.length > 0 ? models : stored;
       } catch (error) {
         if (context.signal.aborted) throw error;

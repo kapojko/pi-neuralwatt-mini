@@ -6,7 +6,8 @@
 		"moduleResolution": "nodenext",
 		"target": "es2022",
 		"skipLibCheck": true,
-		"types": ["node"]
+		"types": ["node"],
+		"allowImportingTsExtensions": true
 	},
-	"files": ["extensions/neuralwatt-mini/index.ts"]
+	"files": ["extensions/neuralwatt-mini/index.ts", "tests/stamp.test.ts"]
 }
